@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>奉天｜定位打卡</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;background:#eef4f2;color:#153833;font:17px/1.65 system-ui,sans-serif;padding:20px}
+main{width:min(100%,400px);background:white;padding:32px 26px;border-radius:22px;box-shadow:0 12px 45px #16473812}
+header{color:#12695c;font-weight:700;letter-spacing:.12em;font-size:15px}
+h1{margin:.45em 0;font-size:32px}
+[hidden]{display:none!important}ol{display:flex;gap:8px;padding:0;list-style:none;font-size:14px;color:#617571;margin-bottom:30px}
+li{flex:1;border-top:4px solid #dfe9e6;padding-top:6px}
+.active{border-color:#078367;color:#07614e}
+h2{font-size:21px;margin:0}
+p{color:#526660;margin:6px 0 0;overflow-wrap:anywhere}
+button{background:#096f59;color:white;font:inherit;width:100%;padding:12px;border:none;border-radius:12px;margin-top:24px}
+.warn{color:#9c421b}
+</style>
+<main>
+<style>
+main{width:min(100%,510px)}
+nav{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:18px}
+nav button{margin:0;font-size:16px;min-height:66px}
+nav button:nth-child(n+3){background:#e1f2ec;color:#074d40}
+#detail{word-break:break-word}
+</style>
+<header>奉天　／　單人測試版</header>
+<h1 id="action">員工打卡</h1>
+<ol hidden><li>LINE 身分</li><li>取得位置</li><li>送出紀錄</li></ol>
+<section role="status" aria-live="polite"><h2 id="title">正在準備打卡</h2><p id="detail"></p></section>
+<button hidden id="retry">重新嘗試</button>
+<section hidden id="fix">
+<form id="application" hidden>
+<label>補打日期與時間（台灣時間）<input type="datetime-local" id="when" min="2026-01-01T00:00" max="2026-12-31T23:59" required></label>
+<label>打卡狀態<select id="kind" required><option value="">請選擇</option><option>一般上班</option><option>一般下班</option><option>外場上班</option><option>外場下班</option></select></label>
+<label>補打原因<textarea required id="reason" maxlength="100" rows="3"></textarea></label>
+<button id="submitFix">確認補打卡</button>
+</form>
+<div id="decision" hidden><button id="yes">核准並寫入紀錄</button><button id="no" style="background:#923d28">退回申請</button></div>
+</section>
+<style>
+label{display:block;margin-top:16px}
+input,select,textarea{display:block;width:100%;min-width:0;padding:10px;background:white;border:1px solid #aec4bd;border-radius:9px;color:inherit;font:inherit}
+#detail{white-space:pre-line}
+</style>
+<div id="months" hidden><label>查詢月份<select id="month"></select></label></div>
+<div id="queue"></div>
+<nav id="menu" hidden></nav>
+</main>
+<script>
+'use strict';
+    const LIFF_ID = "2010354995-IgDsdljn"; 
+const el = id => document.getElementById(id);
+function show(step,title,detail,warning=false,retry=false){
+  document.querySelectorAll('li').forEach((item,i)=>item.className=i<step?'active':'');
+  el('title').textContent=title;
+  el('title').className=warning?'warn':'';
+  el('detail').textContent=detail;
+  el('retry').hidden=!retry;
+}
+async function timed(task,ms){
+  let timer;
+  try {
+    return await Promise.race([task,new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(new Error('timeout')),ms);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+function locate(){
+  return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(
+    resolve,reject,{enableHighAccuracy:true,timeout:15000,maximumAge:0}
+  ));
+}
+
+const API='https://script.google.com/macros/s/AKfycbwBsTwjglqFjyLWWG2T6O1cPpJmV7WHVk8BitsRhz7XcojD_Lt9ym-KG0Iku5RQoohivQ/exec'; // 填入測試部署 /exec
+const actions=['上班','下班','外場/一般轉換','補打卡','打卡詳情','現在狀態'];
+const button=(target,text,fn)=>{
+  const b=document.createElement('button');b.textContent=text;b.onclick=fn;el(target).append(b);
+};
+let ready=false,busy=false;
+function query(search){
+  const q=new URLSearchParams(search),state=q.get('liff.state')||'';
+  const inner=new URLSearchParams(state.slice(state.indexOf('?')+1));
+  const values=k=>[...new Set([...q.getAll(k),...inner.getAll(k)])];
+  const a=values('action'),r=values('review');
+  if(a.length+r.length>1||a.length&&!actions.includes(a[0]))throw Error();
+  return {action:a[0],id:r[0]};
+}
+function reset(title){
+  el('action').textContent=title;
+  for(const k of ['fix','application','decision','months'])el(k).hidden=true;
+  el('queue').replaceChildren();
+}
+async function call(op,fields={}){
+  const token=liff.getIDToken();
+  if(!token)throw Error();
+  return timed(fetch(API,{method:'POST',body:JSON.stringify({op,token,...fields})}).then(r=>r.json()),30000);
+}
+async function run(action,fields={}){
+  if(busy)return;
+  reset(actions.includes(action)?action:'補打卡');
+  if(action==='補打卡'){
+    el('fix').hidden=el('application').hidden=false;
+    show(0,'補登一筆紀錄','請按時間先後申請。核准後才會列入出勤，不需要定位。');
+    el('submitFix').textContent='確認補打卡';
+    if(!ready)show(0,'表單預覽','這是測試版，尚未連線。',false);
+    else{
+      try{
+        const result=await call('pending');
+        if(result.selfExempt && !busy && !el('application').hidden){
+          show(0,'本人補打卡免審核','請確認日期、時間與類別。送出後直接列入出勤。');
+          el('submitFix').textContent='確認並直接補登';
+        }
+        if(result.pending && !busy && !el('application').hidden)button('queue','主管待審清單（'+result.pending.length+'）',()=>run('pending'));
+      }catch(e){}
+    }
+    return;
+  }
+  if(action==='打卡詳情'){el('months').hidden=false;fields.month=el('month').value}
+  if(!ready){if(action==='打卡詳情')el('months').hidden=false;return show(0,'版面預覽','尚未連接測試服務，不會送出資料。')}
+  busy=true;el('menu').hidden=true;el('month').disabled=true;
+  let sent=false;
+  try{
+    if(['上班','下班'].includes(action)&&!Number.isFinite(fields.lat)){
+      show(0,'正在定位','請允許 LINE 使用位置。');
+      const pos=await timed(locate(),24000);
+      fields.lat=pos.coords.latitude;fields.lng=pos.coords.longitude;
+    }
+    show(0,'正在處理','請勿重新整理。');
+    sent=true;
+    const result=await call(action,fields);
+    if(typeof result.msg!=='string')throw Error();
+    show(0,result.review?'請核對申請':'處理結果',result.msg);
+    if(result.missed){
+      show(0,'請確認是否漏打下班卡',result.msg,true);
+      if(result.confirmShift){
+        const label=action==='下班'?'確認現在下班':'繼續上班，確認轉換';
+        const expires=Date.now()+60000;
+        button('queue',label,()=>run(action,Date.now()<expires?{...fields,confirmShift:result.confirmShift}:{}));
+      }
+      button('queue','之前已下班，前往補打卡',()=>run('補打卡'));
+      button('queue','取消，查看現在狀態',()=>run('現在狀態'));
+    }
+    if(result.review){
+      el('fix').hidden=el('decision').hidden=false;
+      el('yes').onclick=()=>run('approve',fields);
+      el('no').onclick=()=>run('reject',fields);
+    }
+    if(result.pending){
+      if(!result.pending.length)show(0,'待審核','目前沒有待審申請。');
+      for(const [id,label] of result.pending)button('queue',label,()=>run('view',{id}));
+    }
+  }catch(err){
+    show(0,sent?'無法確認結果':'定位未完成',sent?'請先查詢打卡詳情或請主管核對，避免重複送出。':'請確認位置權限與定位訊號，再點選打卡。',true);
+  }finally{busy=false;el('menu').hidden=false;el('month').disabled=false}
+}
+async function start(){
+  let route;
+  try{route=query(location.search)}catch(e){return show(0,'指令無效','請重新從 LINE 選單開啟。',true)}
+  if(!API.startsWith('https://'))return show(0,'版面預覽','尚未連接測試服務，不會取得位置或送出打卡。');
+  try{
+    await timed(liff.init({liffId:LIFF_ID}),12000);
+    if(!liff.isLoggedIn()){
+      const param=route.id?'?review='+encodeURIComponent(route.id):route.action?'?action='+encodeURIComponent(route.action):'';
+      liff.login({redirectUri:location.origin+location.pathname+param});return;
+    }
+    if(!liff.getIDToken())throw Error();
+    const eligibility=await call('pending');
+    if(eligibility.selfExempt!==true){
+      show(0,'未開放測試',eligibility.msg||'此帳號尚未開放。',true);
+      return;
+    }
+    ready=true;
+    if(route.id)return run('view',{id:route.id});
+    if(route.action)return run(route.action);
+    show(0,'請選擇功能','上班與下班會取得目前位置。');
+  }catch(e){show(0,'LINE 登入未完成','請確認網路與 LINE 登入授權，再重新開啟。',true)}
+}
+for(const action of actions)button('menu',action,()=>run(action));
+for(let i=1;i<=12;i++)el('month').add(new Option('115 年 '+i+' 月','2026-'+String(i).padStart(2,'0')));
+el('month').selectedIndex=new Date(Date.now()+28800000).getUTCMonth();
+el('month').onchange=()=>run('打卡詳情');
+el('application').onsubmit=e=>{
+  e.preventDefault();
+  run('apply',{when:el('when').value,status:el('kind').value,reason:el('reason').value});
+};
+if(API.startsWith('https://')){
+  const sdk=document.createElement('script');
+  sdk.src='https://static.line-scdn.net/liff/edge/2/sdk.js';
+  const loaded=new Promise((ok,fail)=>{sdk.onload=ok;sdk.onerror=fail});
+  document.head.append(sdk);
+  timed(loaded,15000).then(start).catch(()=>show(0,'LINE 連線失敗','請重新開啟。',true)).finally(()=>el('menu').hidden=!ready);
+}else{el('menu').hidden=false;start()}
+</script>
+</html>
+
+
+
