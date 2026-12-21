@@ -99,7 +99,7 @@ async function call(op,fields={}){
 }
 async function run(action,fields={}){
   if(busy)return;
-  reset(actions.includes(action)?action:'補打卡');
+  reset(action==='memberDecision'?'員工登錄':actions.includes(action)?action:'補打卡');
   if(action==='補打卡'){
     el('fix').hidden=el('application').hidden=false;
     show(0,'補登一筆紀錄','請按時間先後申請。核准後才會列入出勤，不需要定位。');
@@ -126,12 +126,22 @@ async function run(action,fields={}){
       show(0,'正在定位','請允許 LINE 使用位置。');
       const pos=await timed(locate(),24000);
       fields.lat=pos.coords.latitude;fields.lng=pos.coords.longitude;
+      const expires=Date.now()+60000;
+      const accuracy=Number.isFinite(pos.coords.accuracy)?'，精度約 '+Math.round(pos.coords.accuracy)+' 公尺':'';
+      show(0,'已取得位置','經緯度 '+fields.lat.toFixed(5)+'、'+fields.lng.toFixed(5)+accuracy+'。確認後才會送出。');
+      button('queue','確認'+action,()=>run(action,Date.now()<expires?fields:{}));
+      button('queue','重新定位',()=>run(action));
+      button('queue','取消',()=>{reset('員工打卡');show(0,'已取消','沒有送出打卡。')});
+      return;
     }
     show(0,'正在處理','請勿重新整理。');
     sent=true;
     const result=await call(action,fields);
     if(typeof result.msg!=='string')throw Error();
     show(0,result.review?'請核對申請':'處理結果',result.msg);
+    if(action==='現在狀態'){
+      try{membersView((await call('members')).members||[])}catch(e){show(0,'現在狀態',result.msg+'\n暫時讀不到登錄申請。')}
+    }
     if(result.missed){
       show(0,'請確認是否漏打下班卡',result.msg,true);
       if(result.confirmShift){
@@ -155,6 +165,32 @@ async function run(action,fields={}){
     show(0,sent?'無法確認結果':'定位未完成',sent?'請先查詢打卡詳情或請主管核對，避免重複送出。':'請確認位置權限與定位訊號，再點選打卡。',true);
   }finally{busy=false;el('menu').hidden=false;el('month').disabled=false}
 }
+
+function registerView(data){
+  el('queue').replaceChildren();
+  show(0,'員工登錄',data.msg);
+  if(!data.register)return;
+  const label=document.createElement('label'),input=document.createElement('input');
+  label.textContent='真實姓名';input.maxLength=30;input.autocomplete='name';
+  label.append(input);el('queue').append(label);
+  button('queue','送交主管確認',async()=>{
+    if(busy)return;
+    busy=true;
+    try{registerView(await call('register',{name:input.value.trim()}))}
+    catch(e){show(0,'無法確認登錄結果','請重新開啟查詢。',true)}
+    finally{busy=false}
+  });
+}
+function membersView(rows){
+  for(const [id,name,time,tail] of rows){
+    button('queue','審核登錄 · '+name,()=>{
+      el('queue').replaceChildren();
+      show(0,'確認員工姓名',name+'\n申請時間 '+time+'\nLINE 識別碼末六碼 '+tail+'\n核准後加入測試名冊，仍不開放其他人打卡。');
+      for(const decision of ['核准','退回'])button('queue',decision,()=>run('memberDecision',{id,name,tail,decision}));
+      button('queue','返回',()=>run('現在狀態'));
+    });
+  }
+}
 async function start(){
   let route;
   try{route=query(location.search)}catch(e){return show(0,'指令無效','請重新從 LINE 選單開啟。',true)}
@@ -168,10 +204,11 @@ async function start(){
     if(!liff.getIDToken())throw Error();
     const eligibility=await call('pending');
     if(eligibility.selfExempt!==true){
-      show(0,'未開放測試',eligibility.msg||'此帳號尚未開放。',true);
+      registerView(eligibility);
       return;
     }
     ready=true;
+    if(eligibility.members?.length)membersView(eligibility.members);
     if(route.id)return run('view',{id:route.id});
     if(route.action)return run(route.action);
     show(0,'請選擇功能','上班與下班會取得目前位置。');
