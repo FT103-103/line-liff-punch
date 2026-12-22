@@ -20,9 +20,9 @@ button{background:#096f59;color:white;font:inherit;width:100%;padding:12px;borde
 <main>
 <style>
 main{width:min(100%,510px)}
-nav{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:18px}
-nav button{margin:0;font-size:16px;min-height:66px}
-nav button:nth-child(n+3){background:#e1f2ec;color:#074d40}
+nav{display:grid;grid-template-columns:1fr;gap:10px;margin-top:18px}
+nav button{margin:0;font-size:16px;min-height:52px}
+nav button:nth-child(n+2){background:#e1f2ec;color:#074d40}
 #detail{word-break:break-word}
 </style>
 <header>奉天　／　單人測試版</header>
@@ -74,7 +74,8 @@ function locate(){
 }
 
 const API='https://script.google.com/macros/s/AKfycbwBsTwjglqFjyLWWG2T6O1cPpJmV7WHVk8BitsRhz7XcojD_Lt9ym-KG0Iku5RQoohivQ/exec'; // 填入測試部署 /exec
-const actions=['上班','下班','外場/一般轉換','補打卡','打卡詳情','現在狀態'];
+const menuActions=['補打卡','打卡詳情','現在狀態'];
+const actions=['上班','下班',...menuActions];
 const button=(target,text,fn)=>{
   const b=document.createElement('button');b.textContent=text;b.onclick=fn;el(target).append(b);
 };
@@ -123,22 +124,23 @@ async function run(action,fields={}){
   let sent=false;
   try{
     if(['上班','下班'].includes(action)&&!Number.isFinite(fields.lat)){
-      show(0,'正在定位','請允許 LINE 使用位置。');
+      show(0,'正在定位','取得位置後會自動打卡，請允許 LINE 使用位置。');
       const pos=await timed(locate(),24000);
       fields.lat=pos.coords.latitude;fields.lng=pos.coords.longitude;
-      const expires=Date.now()+60000;
-      const accuracy=Number.isFinite(pos.coords.accuracy)?'，精度約 '+Math.round(pos.coords.accuracy)+' 公尺':'';
-      show(0,'已取得位置','經緯度 '+fields.lat.toFixed(5)+'、'+fields.lng.toFixed(5)+accuracy+'。確認後才會送出。');
-      button('queue','確認'+action,()=>run(action,Date.now()<expires?fields:{}));
-      button('queue','重新定位',()=>run(action));
-      button('queue','取消',()=>{reset('員工打卡');show(0,'已取消','沒有送出打卡。')});
-      return;
+      fields.locatedAt=Date.now();
     }
     show(0,'正在處理','請勿重新整理。');
     sent=true;
     const result=await call(action,fields);
     if(typeof result.msg!=='string')throw Error();
     show(0,result.review?'請核對申請':'處理結果',result.msg);
+    if(result.punchResult && ['上班','下班'].includes(action)){
+      if(result.delivered){
+        show(0,'處理結果',result.msg+'\n已傳送至 LINE。');
+        try{liff.closeWindow()}catch(e){}
+      }else show(0,'處理結果',result.msg+'\nLINE 通知未確認，請勿重複打卡。',true);
+      return;
+    }
     if(action==='現在狀態'){
       try{membersView((await call('members')).members||[])}catch(e){show(0,'現在狀態',result.msg+'\n暫時讀不到登錄申請。')}
     }
@@ -146,8 +148,8 @@ async function run(action,fields={}){
       show(0,'請確認是否漏打下班卡',result.msg,true);
       if(result.confirmShift){
         const label=action==='下班'?'確認現在下班':'繼續上班，確認轉換';
-        const expires=Date.now()+60000;
-        button('queue',label,()=>run(action,Date.now()<expires?{...fields,confirmShift:result.confirmShift}:{}));
+        const expires=fields.locatedAt+60000;
+        button('queue',label,()=>run(action,Date.now()<expires?{...fields,confirmShift:result.confirmShift}:{confirmShift:result.confirmShift}));
       }
       button('queue','之前已下班，前往補打卡',()=>run('補打卡'));
       button('queue','取消，查看現在狀態',()=>run('現在狀態'));
@@ -210,11 +212,15 @@ async function start(){
     ready=true;
     if(eligibility.members?.length)membersView(eligibility.members);
     if(route.id)return run('view',{id:route.id});
+    if(['上班','下班'].includes(route.action)){
+      if(!liff.isInClient())return show(0,'請在 LINE 開啟','請從奉天打卡測試聊天室操作上下班。',true);
+      history.replaceState(null,'',location.pathname);
+    }
     if(route.action)return run(route.action);
-    show(0,'請選擇功能','上班與下班會取得目前位置。');
+    show(0,'請選擇功能','上下班及崗位轉換請使用 LINE 聊天室選單。');
   }catch(e){show(0,'LINE 登入未完成','請確認網路與 LINE 登入授權，再重新開啟。',true)}
 }
-for(const action of actions)button('menu',action,()=>run(action));
+for(const action of menuActions)button('menu',action,()=>run(action));
 for(let i=1;i<=12;i++)el('month').add(new Option('115 年 '+i+' 月','2026-'+String(i).padStart(2,'0')));
 el('month').selectedIndex=new Date(Date.now()+28800000).getUTCMonth();
 el('month').onchange=()=>run('打卡詳情');
