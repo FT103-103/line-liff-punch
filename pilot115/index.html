@@ -32,8 +32,8 @@ nav button:nth-child(n+2){background:#e1f2ec;color:#074d40}
 <button hidden id="retry">重新嘗試</button>
 <section hidden id="fix">
 <form id="application" hidden>
-<label>補登方式<select id="mode"><option value="single">補一筆打卡</option><option value="shift">補整段上班及下班</option><option value="pair">補前次下班及本次上班</option></select></label><label><span id="whenLabel">補打日期與時間（台灣時間）</span><input type="datetime-local" id="when" min="2026-01-01T00:00" max="2026-12-31T23:59" required></label>
-<label hidden id="secondTime"><span id="endLabel">本次實際上班時間</span><input type="datetime-local" id="nextWhen"></label><label hidden id="shiftLabel">班別<select id="shiftType"><option value="">請選擇</option><option>一般</option><option>外場</option></select></label><label id="statusLabel">打卡狀態<select id="kind" required><option value="">請選擇</option><option>一般上班</option><option>一般下班</option><option>外場上班</option><option>外場下班</option></select></label>
+<label>補登方式<select id="mode"><option value="single">補一筆打卡</option><option value="shift">補整段上班及下班</option><option value="pair">補前次下班及上班</option></select></label><label><span id="whenLabel">補打日期與時間（台灣時間）</span><input type="datetime-local" id="when" min="2026-01-01T00:00" max="2026-12-31T23:59" required></label>
+<label hidden id="secondTime"><span id="endLabel">實際上班時間</span><input type="datetime-local" id="nextWhen"></label><label hidden id="shiftLabel">班別<select id="shiftType"><option value="">請選擇</option><option>一般</option><option>外場</option></select></label><label id="statusLabel">打卡狀態<select id="kind" required><option value="">請選擇</option><option>一般上班</option><option>一般下班</option><option>外場上班</option><option>外場下班</option></select></label>
 <label>補打原因<textarea required id="reason" maxlength="100" rows="3"></textarea></label>
 <button id="submitFix">確認補打卡</button>
 </form>
@@ -133,6 +133,7 @@ async function run(action,fields={}){
     sent=true;
     const result=await call(action,fields);
     if(typeof result.msg!=='string')throw Error();
+    if(result.msg==='本次上班須晚於前次下班。')result.msg='上班時間須晚於前次下班。';
     show(0,result.review?'請核對申請':'處理結果',result.msg);
     if(action==='apply'){
       const saved=/已補登|已送出，等待|兩筆已補登/.test(result.msg);
@@ -247,7 +248,7 @@ el('mode').onchange=()=>{
   const pair=el('mode').value!=='single';
   el('shiftLabel').hidden=!shift;
   el('shiftType').required=shift;
-  el('endLabel').textContent=shift?'實際下班時間':'本次實際上班時間';
+  el('endLabel').textContent=shift?'實際下班時間':'實際上班時間';
   el('secondTime').hidden=!pair;
   el('nextWhen').required=pair;
   el('statusLabel').hidden=pair;
