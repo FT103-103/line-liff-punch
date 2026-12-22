@@ -32,8 +32,8 @@ nav button:nth-child(n+2){background:#e1f2ec;color:#074d40}
 <button hidden id="retry">重新嘗試</button>
 <section hidden id="fix">
 <form id="application" hidden>
-<label>補登方式<select id="mode"><option value="single">補一筆打卡</option><option value="pair">補前次下班及本次上班</option></select></label><label><span id="whenLabel">補打日期與時間（台灣時間）</span><input type="datetime-local" id="when" min="2026-01-01T00:00" max="2026-12-31T23:59" required></label>
-<label hidden id="secondTime">本次實際上班時間<input type="datetime-local" id="nextWhen"></label><label id="statusLabel">打卡狀態<select id="kind" required><option value="">請選擇</option><option>一般上班</option><option>一般下班</option><option>外場上班</option><option>外場下班</option></select></label>
+<label>補登方式<select id="mode"><option value="single">補一筆打卡</option><option value="shift">補整段上班及下班</option><option value="pair">補前次下班及本次上班</option></select></label><label><span id="whenLabel">補打日期與時間（台灣時間）</span><input type="datetime-local" id="when" min="2026-01-01T00:00" max="2026-12-31T23:59" required></label>
+<label hidden id="secondTime"><span id="endLabel">本次實際上班時間</span><input type="datetime-local" id="nextWhen"></label><label hidden id="shiftLabel">班別<select id="shiftType"><option value="">請選擇</option><option>一般</option><option>外場</option></select></label><label id="statusLabel">打卡狀態<select id="kind" required><option value="">請選擇</option><option>一般上班</option><option>一般下班</option><option>外場上班</option><option>外場下班</option></select></label>
 <label>補打原因<textarea required id="reason" maxlength="100" rows="3"></textarea></label>
 <button id="submitFix">確認補打卡</button>
 </form>
@@ -231,16 +231,20 @@ for(let i=1;i<=12;i++)el('month').add(new Option('115 年 '+i+' 月','2026-'+Str
 el('month').selectedIndex=new Date(Date.now()+28800000).getUTCMonth();
 el('month').onchange=()=>run('打卡詳情');
 el('mode').onchange=()=>{
-  const pair=el('mode').value==='pair';
+  const shift=el('mode').value==='shift';
+  const pair=el('mode').value!=='single';
+  el('shiftLabel').hidden=!shift;
+  el('shiftType').required=shift;
+  el('endLabel').textContent=shift?'實際下班時間':'本次實際上班時間';
   el('secondTime').hidden=!pair;
   el('nextWhen').required=pair;
   el('statusLabel').hidden=pair;
   el('kind').required=!pair;
-  el('whenLabel').textContent=pair?'前次實際下班時間':'補打日期與時間（台灣時間）';
+  el('whenLabel').textContent=shift?'實際上班時間':pair?'前次實際下班時間':'補打日期與時間（台灣時間）';
 };
 el('application').onsubmit=e=>{
   e.preventDefault();
-  run('apply',{when:el('when').value,mode:el('mode').value,nextWhen:el('nextWhen').value,status:el('kind').value,reason:el('reason').value});
+  run('apply',{when:el('when').value,mode:el('mode').value,shiftType:el('shiftType').value,nextWhen:el('nextWhen').value,status:el('kind').value,reason:el('reason').value});
 };
 if(API.startsWith('https://')){
   const sdk=document.createElement('script');
