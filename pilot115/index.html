@@ -134,6 +134,18 @@ async function run(action,fields={}){
     const result=await call(action,fields);
     if(typeof result.msg!=='string')throw Error();
     show(0,result.review?'請核對申請':'處理結果',result.msg);
+    if(action==='apply'){
+      const saved=/已補登|已送出，等待|兩筆已補登/.test(result.msg);
+      if(saved){
+        const mode=el('mode').value;
+        el('application').reset();
+        el('mode').value=mode;
+        el('mode').onchange();
+      }
+      el('fix').hidden=el('application').hidden=false;
+      show(0,saved?'已送出，可繼續補下一筆':'請核對補登資料',result.msg,!saved);
+      return;
+    }
     for(const record of result.records||[]){
       const row=document.createElement('p');
       row.textContent=record.at+'　'+record.kind+'　'+record.place;
