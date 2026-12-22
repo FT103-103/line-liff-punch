@@ -32,8 +32,8 @@ nav button:nth-child(n+2){background:#e1f2ec;color:#074d40}
 <button hidden id="retry">重新嘗試</button>
 <section hidden id="fix">
 <form id="application" hidden>
-<label>補打日期與時間（台灣時間）<input type="datetime-local" id="when" min="2026-01-01T00:00" max="2026-12-31T23:59" required></label>
-<label>打卡狀態<select id="kind" required><option value="">請選擇</option><option>一般上班</option><option>一般下班</option><option>外場上班</option><option>外場下班</option></select></label>
+<label>補登方式<select id="mode"><option value="single">補一筆打卡</option><option value="pair">補前次下班及本次上班</option></select></label><label><span id="whenLabel">補打日期與時間（台灣時間）</span><input type="datetime-local" id="when" min="2026-01-01T00:00" max="2026-12-31T23:59" required></label>
+<label hidden id="secondTime">本次實際上班時間<input type="datetime-local" id="nextWhen"></label><label id="statusLabel">打卡狀態<select id="kind" required><option value="">請選擇</option><option>一般上班</option><option>一般下班</option><option>外場上班</option><option>外場下班</option></select></label>
 <label>補打原因<textarea required id="reason" maxlength="100" rows="3"></textarea></label>
 <button id="submitFix">確認補打卡</button>
 </form>
@@ -134,6 +134,12 @@ async function run(action,fields={}){
     const result=await call(action,fields);
     if(typeof result.msg!=='string')throw Error();
     show(0,result.review?'請核對申請':'處理結果',result.msg);
+    for(const record of result.records||[]){
+      const row=document.createElement('p');
+      row.textContent=record.at+'　'+record.kind+'　'+record.place;
+      if(record.place==='補打卡（無定位）')row.style.color='#993b12';
+      el('queue').append(row);
+    }
     if(result.punchResult && ['上班','下班'].includes(action)){
       if(result.delivered){
         show(0,'處理結果',result.msg+'\n已傳送至 LINE。');
@@ -224,9 +230,17 @@ for(const action of menuActions)button('menu',action,()=>run(action));
 for(let i=1;i<=12;i++)el('month').add(new Option('115 年 '+i+' 月','2026-'+String(i).padStart(2,'0')));
 el('month').selectedIndex=new Date(Date.now()+28800000).getUTCMonth();
 el('month').onchange=()=>run('打卡詳情');
+el('mode').onchange=()=>{
+  const pair=el('mode').value==='pair';
+  el('secondTime').hidden=!pair;
+  el('nextWhen').required=pair;
+  el('statusLabel').hidden=pair;
+  el('kind').required=!pair;
+  el('whenLabel').textContent=pair?'前次實際下班時間':'補打日期與時間（台灣時間）';
+};
 el('application').onsubmit=e=>{
   e.preventDefault();
-  run('apply',{when:el('when').value,status:el('kind').value,reason:el('reason').value});
+  run('apply',{when:el('when').value,mode:el('mode').value,nextWhen:el('nextWhen').value,status:el('kind').value,reason:el('reason').value});
 };
 if(API.startsWith('https://')){
   const sdk=document.createElement('script');
